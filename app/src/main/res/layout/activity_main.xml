@@ -68,23 +68,24 @@
             android:layout_height="match_parent"
             app:implementationMode="compatible" />
 
-        <!-- 좌측 하단 보드판 (정밀안전진단 양식) -->
+        <!-- 좌측 하단 보드판 (글자 길이에 딱 맞게 우측 여백 최소화) -->
         <LinearLayout
             android:id="@+id/boardLayout"
-            android:layout_width="225dp"
+            android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_gravity="bottom|start"
             android:layout_margin="12dp"
             android:background="#D91B5E20"
             android:orientation="vertical"
-            android:padding="10dp">
+            android:paddingHorizontal="8dp"
+            android:paddingVertical="6dp">
 
             <LinearLayout
-                android:layout_width="match_parent"
+                android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:orientation="horizontal">
                 <TextView
-                    android:layout_width="50dp"
+                    android:layout_width="46dp"
                     android:layout_height="wrap_content"
                     android:text="용   역"
                     android:textColor="#FFFFFF"
@@ -99,9 +100,9 @@
                     android:textStyle="bold" />
                 <TextView
                     android:id="@+id/tvSiteName"
-                    android:layout_width="0dp"
+                    android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_weight="1"
+                    android:maxWidth="210dp"
                     android:text="0000정밀안전진단"
                     android:textColor="#FFFFFF"
                     android:textSize="12sp"
@@ -115,11 +116,11 @@
                 android:background="#80FFFFFF" />
 
             <LinearLayout
-                android:layout_width="match_parent"
+                android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:orientation="horizontal">
                 <TextView
-                    android:layout_width="50dp"
+                    android:layout_width="46dp"
                     android:layout_height="wrap_content"
                     android:text="위   치"
                     android:textColor="#FFFFFF"
@@ -132,21 +133,21 @@
                     android:textSize="12sp" />
                 <TextView
                     android:id="@+id/tvLocation"
-                    android:layout_width="0dp"
+                    android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_weight="1"
+                    android:maxWidth="210dp"
                     android:text="STA. 0+0.0m"
                     android:textColor="#FFFFFF"
                     android:textSize="12sp" />
             </LinearLayout>
 
             <LinearLayout
-                android:layout_width="match_parent"
+                android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="2dp"
                 android:orientation="horizontal">
                 <TextView
-                    android:layout_width="50dp"
+                    android:layout_width="46dp"
                     android:layout_height="wrap_content"
                     android:text="손상명"
                     android:textColor="#FFFFFF"
@@ -159,21 +160,21 @@
                     android:textSize="12sp" />
                 <TextView
                     android:id="@+id/tvDamageName"
-                    android:layout_width="0dp"
+                    android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_weight="1"
+                    android:maxWidth="210dp"
                     android:text="균열 Cw 0.3㎜이상"
                     android:textColor="#FFFFFF"
                     android:textSize="12sp" />
             </LinearLayout>
 
             <LinearLayout
-                android:layout_width="match_parent"
+                android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="2dp"
                 android:orientation="horizontal">
                 <TextView
-                    android:layout_width="50dp"
+                    android:layout_width="46dp"
                     android:layout_height="wrap_content"
                     android:text="일   시"
                     android:textColor="#FFFFFF"
@@ -186,9 +187,9 @@
                     android:textSize="12sp" />
                 <TextView
                     android:id="@+id/tvDate"
-                    android:layout_width="0dp"
+                    android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_weight="1"
+                    android:maxWidth="210dp"
                     android:text="2026-12-16"
                     android:textColor="#FFFFFF"
                     android:textSize="12sp" />
@@ -290,7 +291,7 @@
         </LinearLayout>
     </LinearLayout>
 
-    <!-- 하단 컨트롤 바 (우측 미리보기 1.4배 확대!) -->
+    <!-- 하단 컨트롤 바 (우측 미리보기 68dp x 68dp 확대 유지) -->
     <LinearLayout
         android:id="@+id/controlBar"
         android:layout_width="match_parent"
@@ -342,7 +343,6 @@
             android:textSize="16sp"
             android:textStyle="bold" />
 
-        <!-- 우측 하단 미리보기 (68dp x 68dp로 확대!) -->
         <LinearLayout
             android:id="@+id/lastPhotoLayout"
             android:layout_width="0dp"
