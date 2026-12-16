@@ -7,7 +7,6 @@ import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
-import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
@@ -24,7 +23,9 @@ import android.text.InputType
 import android.util.Size
 import android.view.Gravity
 import android.view.MotionEvent
+import android.view.OrientationEventListener
 import android.view.ScaleGestureDetector
+import android.view.Surface
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewOutlineProvider
@@ -103,9 +104,14 @@ class MainActivity : AppCompatActivity() {
     private var locationText = "STA. 0+0.0m"
     private var damageName = "균열 Cw 0.3㎜이상"
 
-    private var aspectMode = 1 // 0: 1:1, 1: 3:4(4:3), 2: 9:16(16:9)
+    private var aspectMode = 1 // 0: 1:1, 1: 3:4, 2: 9:16
     private var resolutionMode = 0 // 0: 고화질, 1: 표준, 2: 저용량
     private var flashMode = ImageCapture.FLASH_MODE_OFF
+
+    // 기기 기울기에 따른 보드판 전용 회전 상태
+    private var currentSurfaceRotation = Surface.ROTATION_0
+    private var boardTargetRotationDeg = 0f
+    private lateinit var orientationListener: OrientationEventListener
 
     private var pendingDeleteCallback: (() -> Unit)? = null
     private val deleteLauncher =
@@ -130,7 +136,6 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
 
-        // 상단 상태바 & 하단 홈키/네비게이션 영역 침범 방지
         val rootLayout = findViewById<View>(R.id.rootLayout)
         ViewCompat.setOnApplyWindowInsetsListener(rootLayout) { v, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
@@ -179,6 +184,7 @@ class MainActivity : AppCompatActivity() {
         updateRatioButtonsUI()
         setupBoardDrag()
         setupCameraTouchAndZoom()
+        setupOrientationListener()
 
         switchBoard.setOnCheckedChangeListener { _, isChecked ->
             boardLayout.visibility = if (isChecked) View.VISIBLE else View.GONE
@@ -210,16 +216,70 @@ class MainActivity : AppCompatActivity() {
         requestRequiredPermissions()
     }
 
-    private fun isLandscape(): Boolean =
-        resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+    // 스마트폰 기울기를 감지해 보드판만 회전시키기
+    private fun setupOrientationListener() {
+        orientationListener = object : OrientationEventListener(this) {
+            override fun onOrientationChanged(orientation: Int) {
+                if (orientation == ORIENTATION_UNKNOWN) return
+
+                val newSurfaceRot: Int
+                val newBoardDeg: Float
+
+                when (orientation) {
+                    in 45 until 135 -> {
+                        // 우측으로 눕힘 (상단이 오른쪽)
+                        newSurfaceRot = Surface.ROTATION_270
+                        newBoardDeg = -90f
+                    }
+                    in 135 until 225 -> {
+                        // 거꾸로 듦
+                        newSurfaceRot = Surface.ROTATION_180
+                        newBoardDeg = 180f
+                    }
+                    in 225 until 315 -> {
+                        // 좌측으로 눕힘 (상단이 왼쪽)
+                        newSurfaceRot = Surface.ROTATION_90
+                        newBoardDeg = 90f
+                    }
+                    else -> {
+                        // 기본 세로
+                        newSurfaceRot = Surface.ROTATION_0
+                        newBoardDeg = 0f
+                    }
+                }
+
+                if (newSurfaceRot != currentSurfaceRotation) {
+                    currentSurfaceRotation = newSurfaceRot
+                    boardTargetRotationDeg = newBoardDeg
+                    imageCapture?.targetRotation = newSurfaceRot
+
+                    boardLayout.animate()
+                        .rotation(newBoardDeg)
+                        .setDuration(180)
+                        .withEndAction { clampBoardPosition() }
+                        .start()
+                    clampBoardPosition()
+                }
+            }
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        orientationListener.enable()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        orientationListener.disable()
+    }
 
     private fun applyAspectRatioToContainer() {
         val params = cameraContainer.layoutParams as ConstraintLayout.LayoutParams
-        val land = isLandscape()
         params.dimensionRatio = when (aspectMode) {
             0 -> "1:1"
-            1 -> if (land) "4:3" else "3:4"
-            else -> if (land) "16:9" else "9:16"
+            1 -> "3:4"
+            else -> "9:16"
         }
         cameraContainer.layoutParams = params
     }
@@ -252,11 +312,6 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun updateRatioButtonsUI() {
-        val land = isLandscape()
-        btnRatio11.text = "1:1"
-        btnRatio34.text = if (land) "4:3" else "3:4"
-        btnRatio916.text = if (land) "16:9" else "9:16"
-
         val buttons = listOf(btnRatio11, btnRatio34, btnRatio916)
         buttons.forEachIndexed { idx, btn ->
             val color = if (idx == aspectMode) "#1565C0" else "#2C2C2C"
@@ -293,6 +348,7 @@ class MainActivity : AppCompatActivity() {
             imageCapture = ImageCapture.Builder()
                 .setResolutionSelector(resSelector)
                 .setFlashMode(flashMode)
+                .setTargetRotation(currentSurfaceRotation)
                 .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
                 .build()
 
@@ -508,14 +564,24 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun isBoardRotated90(): Boolean =
+        abs(boardTargetRotationDeg) == 90f
+
     private fun clampBoardPosition() {
         if (cameraContainer.width == 0 || cameraContainer.height == 0 || boardLayout.width == 0) return
-        val maxX = (cameraContainer.width - boardLayout.width).toFloat().coerceAtLeast(0f)
-        val maxY = (cameraContainer.height - boardLayout.height).toFloat().coerceAtLeast(0f)
-        if (boardLayout.x > maxX) boardLayout.x = maxX
-        if (boardLayout.y > maxY) boardLayout.y = maxY
-        if (boardLayout.x < 0f) boardLayout.x = 0f
-        if (boardLayout.y < 0f) boardLayout.y = 0f
+        val halfW = (if (isBoardRotated90()) boardLayout.height else boardLayout.width) / 2f
+        val halfH = (if (isBoardRotated90()) boardLayout.width else boardLayout.height) / 2f
+
+        val minCx = halfW
+        val maxCx = (cameraContainer.width - halfW).coerceAtLeast(minCx)
+        val minCy = halfH
+        val maxCy = (cameraContainer.height - halfH).coerceAtLeast(minCy)
+
+        val cx = (boardLayout.x + boardLayout.width / 2f).coerceIn(minCx, maxCx)
+        val cy = (boardLayout.y + boardLayout.height / 2f).coerceIn(minCy, maxCy)
+
+        boardLayout.x = cx - boardLayout.width / 2f
+        boardLayout.y = cy - boardLayout.height / 2f
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -529,10 +595,9 @@ class MainActivity : AppCompatActivity() {
                     dY = view.y - event.rawY
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    val maxX = (cameraContainer.width - view.width).toFloat().coerceAtLeast(0f)
-                    val maxY = (cameraContainer.height - view.height).toFloat().coerceAtLeast(0f)
-                    view.x = (event.rawX + dX).coerceIn(0f, maxX)
-                    view.y = (event.rawY + dY).coerceIn(0f, maxY)
+                    view.x = event.rawX + dX
+                    view.y = event.rawY + dY
+                    clampBoardPosition()
                 }
             }
             true
@@ -602,6 +667,8 @@ class MainActivity : AppCompatActivity() {
         val prefix = sanitizeName(getFilePrefix(currentProject))
         val seqStr = String.format(Locale.getDefault(), "%03d", getNextSeq(currentProject))
         tvNextFile.text = "파일명: ${prefix}_${seqStr}.jpg ✏️"
+
+        boardLayout.post { clampBoardPosition() }
     }
 
     private fun showProjectDialog() {
@@ -802,13 +869,16 @@ class MainActivity : AppCompatActivity() {
         val seqSnapshot = getNextSeq(projectSnapshot)
         val extraDigitalScale = previewView.scaleX.coerceAtLeast(1.0f)
 
+        val surfaceRotSnapshot = currentSurfaceRotation
         val containerW = cameraContainer.width.coerceAtLeast(1)
         val containerH = cameraContainer.height.coerceAtLeast(1)
         val boardBmpSnapshot = if (includeBoard) boardLayout.drawToBitmap() else null
-        val boardX = boardLayout.x
-        val boardY = boardLayout.y
         val boardW = boardLayout.width
         val boardH = boardLayout.height
+        val boardCx = boardLayout.x + boardW / 2f
+        val boardCy = boardLayout.y + boardH / 2f
+
+        capture.targetRotation = surfaceRotSnapshot
 
         capture.takePicture(
             ContextCompat.getMainExecutor(this),
@@ -823,7 +893,14 @@ class MainActivity : AppCompatActivity() {
                         Bitmap.createBitmap(rawBitmap, 0, 0, rawBitmap.width, rawBitmap.height, matrix, true)
                     } else rawBitmap
 
-                    val targetRatio = containerW.toFloat() / containerH.toFloat()
+                    // 세로/가로 기울기에 맞춰 화면 비율(1:1, 3:4/4:3, 9:16/16:9) 계산
+                    val isSideways = surfaceRotSnapshot == Surface.ROTATION_90 || surfaceRotSnapshot == Surface.ROTATION_270
+                    val targetRatio = if (isSideways) {
+                        containerH.toFloat() / containerW.toFloat()
+                    } else {
+                        containerW.toFloat() / containerH.toFloat()
+                    }
+
                     val imgRatio = rotated.width.toFloat() / rotated.height.toFloat()
                     var baseW = rotated.width
                     var baseH = rotated.height
@@ -843,14 +920,52 @@ class MainActivity : AppCompatActivity() {
 
                     if (boardBmpSnapshot != null) {
                         val canvas = Canvas(finalBitmap)
-                        val scaleX = finalBitmap.width.toFloat() / containerW.toFloat()
-                        val scaleY = finalBitmap.height.toFloat() / containerH.toFloat()
-                        val left = boardX * scaleX
-                        val top = boardY * scaleY
+                        val u = boardCx / containerW.toFloat()
+                        val v = boardCy / containerH.toFloat()
+                        val imgW = finalBitmap.width.toFloat()
+                        val imgH = finalBitmap.height.toFloat()
+
+                        val imgCx: Float
+                        val imgCy: Float
+                        val drawW: Float
+                        val drawH: Float
+
+                        when (surfaceRotSnapshot) {
+                            Surface.ROTATION_90 -> {
+                                // 좌측으로 눕힘 (가로 촬영)
+                                imgCx = v * imgW
+                                imgCy = (1f - u) * imgH
+                                drawW = boardW * (imgW / containerH.toFloat())
+                                drawH = boardH * (imgH / containerW.toFloat())
+                            }
+                            Surface.ROTATION_270 -> {
+                                // 우측으로 눕힘 (가로 촬영)
+                                imgCx = (1f - v) * imgW
+                                imgCy = u * imgH
+                                drawW = boardW * (imgW / containerH.toFloat())
+                                drawH = boardH * (imgH / containerW.toFloat())
+                            }
+                            Surface.ROTATION_180 -> {
+                                // 거꾸로 촬영
+                                imgCx = (1f - u) * imgW
+                                imgCy = (1f - v) * imgH
+                                drawW = boardW * (imgW / containerW.toFloat())
+                                drawH = boardH * (imgH / containerH.toFloat())
+                            }
+                            else -> {
+                                // 기본 세로 촬영
+                                imgCx = u * imgW
+                                imgCy = v * imgH
+                                drawW = boardW * (imgW / containerW.toFloat())
+                                drawH = boardH * (imgH / containerH.toFloat())
+                            }
+                        }
+
                         val dstRect = RectF(
-                            left, top,
-                            left + boardW * scaleX,
-                            top + boardH * scaleY
+                            imgCx - drawW / 2f,
+                            imgCy - drawH / 2f,
+                            imgCx + drawW / 2f,
+                            imgCy + drawH / 2f
                         )
                         canvas.drawBitmap(boardBmpSnapshot, null, dstRect, null)
                     }
@@ -983,7 +1098,6 @@ class MainActivity : AppCompatActivity() {
         }.getOrNull()
     }
 
-    // --- 용역별 사진 앨범: 보기, 일괄 선택, 내보내기(공유/ZIP), 삭제 ---
     private fun showProjectAlbumDialog() {
         val density = resources.displayMetrics.density
         var selectedProject = currentProject
@@ -996,7 +1110,6 @@ class MainActivity : AppCompatActivity() {
             setPadding((12 * density).toInt(), (8 * density).toInt(), (12 * density).toInt(), (8 * density).toInt())
         }
 
-        // 상단: 용역 선택 + 선택모드 / 전체선택
         val topRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -1036,7 +1149,6 @@ class MainActivity : AppCompatActivity() {
             )
         }
 
-        // 선택 모드 하단 액션 바 (내보내기 / ZIP / 삭제)
         val actionBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
