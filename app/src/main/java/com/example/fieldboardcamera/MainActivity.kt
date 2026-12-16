@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
@@ -28,6 +29,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.ViewOutlineProvider
 import android.widget.*
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
@@ -45,11 +47,14 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.drawToBitmap
 import org.json.JSONArray
+import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.text.SimpleDateFormat
 import java.util.*
 import java.util.concurrent.Executors
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 import kotlin.math.abs
 import kotlin.math.round
 
@@ -60,8 +65,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var previewView: PreviewView
     private lateinit var boardLayout: LinearLayout
     private lateinit var tvSiteName: TextView
-    private lateinit var tvWorkType: TextView
     private lateinit var tvLocation: TextView
+    private lateinit var tvDamageName: TextView
     private lateinit var tvDate: TextView
     private lateinit var tvNextFile: TextView
     private lateinit var tvZoomStatus: TextView
@@ -94,18 +99,27 @@ class MainActivity : AppCompatActivity() {
     private var virtualZoom = 1.0f
 
     private val projectList = mutableListOf<String>()
-    private var currentProject = "기본현장"
-    private var workType = "현장 점검"
-    private var location = "1층 로비"
+    private var currentProject = "0000정밀안전진단"
+    private var locationText = "STA. 0+0.0m"
+    private var damageName = "균열 Cw 0.3㎜이상"
 
-    private var aspectMode = 1 // 0: 1:1, 1: 3:4, 2: 9:16
+    private var aspectMode = 1 // 0: 1:1, 1: 3:4(4:3), 2: 9:16(16:9)
     private var resolutionMode = 0 // 0: 고화질, 1: 표준, 2: 저용량
     private var flashMode = ImageCapture.FLASH_MODE_OFF
+
+    private var pendingDeleteCallback: (() -> Unit)? = null
+    private val deleteLauncher =
+        registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
+            if (result.resultCode == RESULT_OK) {
+                pendingDeleteCallback?.invoke()
+            }
+            pendingDeleteCallback = null
+        }
 
     private val permissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { results ->
             if (results[Manifest.permission.CAMERA] == true) {
-                startCamera()
+                startCamera(virtualZoom)
                 loadLatestPhotoForCurrentProject()
             } else {
                 Toast.makeText(this, "카메라 권한이 필요합니다.", Toast.LENGTH_SHORT).show()
@@ -116,7 +130,7 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
 
-        // 1. 스마트폰 상단 상태바 & 하단 홈키/네비게이션 영역 침범 방지
+        // 상단 상태바 & 하단 홈키/네비게이션 영역 침범 방지
         val rootLayout = findViewById<View>(R.id.rootLayout)
         ViewCompat.setOnApplyWindowInsetsListener(rootLayout) { v, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
@@ -129,14 +143,14 @@ class MainActivity : AppCompatActivity() {
         }
 
         prefs = getSharedPreferences("FieldCameraPrefs", MODE_PRIVATE)
-        loadProjects()
+        loadState()
 
         cameraContainer = findViewById(R.id.cameraContainer)
         previewView = findViewById(R.id.previewView)
         boardLayout = findViewById(R.id.boardLayout)
         tvSiteName = findViewById(R.id.tvSiteName)
-        tvWorkType = findViewById(R.id.tvWorkType)
         tvLocation = findViewById(R.id.tvLocation)
+        tvDamageName = findViewById(R.id.tvDamageName)
         tvDate = findViewById(R.id.tvDate)
         tvNextFile = findViewById(R.id.tvNextFile)
         tvZoomStatus = findViewById(R.id.tvZoomStatus)
@@ -151,13 +165,16 @@ class MainActivity : AppCompatActivity() {
         ivLastPhoto = findViewById(R.id.ivLastPhoto)
         tvLastFileName = findViewById(R.id.tvLastFileName)
 
-        // 디지털 20X 확대 시 카메라 영역 밖으로 튀어나가지 않게 자르기
+        switchBoard.isChecked = prefs.getBoolean("board_visible", true)
+        boardLayout.visibility = if (switchBoard.isChecked) View.VISIBLE else View.GONE
+
         cameraContainer.outlineProvider = ViewOutlineProvider.BOUNDS
         cameraContainer.clipToOutline = true
         cameraContainer.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
             clampBoardPosition()
         }
 
+        applyAspectRatioToContainer()
         updateUI()
         updateRatioButtonsUI()
         setupBoardDrag()
@@ -165,6 +182,7 @@ class MainActivity : AppCompatActivity() {
 
         switchBoard.setOnCheckedChangeListener { _, isChecked ->
             boardLayout.visibility = if (isChecked) View.VISIBLE else View.GONE
+            prefs.edit().putBoolean("board_visible", isChecked).apply()
         }
 
         btnProject.setOnClickListener { showProjectDialog() }
@@ -181,13 +199,29 @@ class MainActivity : AppCompatActivity() {
         findViewById<View>(R.id.lastPhotoLayout).setOnClickListener {
             val uri = lastPhotoUri
             if (uri != null) {
-                showFullPhotoDialog(uri, tvLastFileName.text.toString())
+                showFullPhotoDialog(uri, tvLastFileName.text.toString()) {
+                    loadLatestPhotoForCurrentProject()
+                }
             } else {
                 showProjectAlbumDialog()
             }
         }
 
         requestRequiredPermissions()
+    }
+
+    private fun isLandscape(): Boolean =
+        resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+
+    private fun applyAspectRatioToContainer() {
+        val params = cameraContainer.layoutParams as ConstraintLayout.LayoutParams
+        val land = isLandscape()
+        params.dimensionRatio = when (aspectMode) {
+            0 -> "1:1"
+            1 -> if (land) "4:3" else "3:4"
+            else -> if (land) "16:9" else "9:16"
+        }
+        cameraContainer.layoutParams = params
     }
 
     private fun requestRequiredPermissions() {
@@ -201,7 +235,7 @@ class MainActivity : AppCompatActivity() {
             ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
         }
         if (missing.isEmpty()) {
-            startCamera()
+            startCamera(virtualZoom)
             loadLatestPhotoForCurrentProject()
         } else {
             permissionLauncher.launch(missing.toTypedArray())
@@ -211,18 +245,18 @@ class MainActivity : AppCompatActivity() {
     private fun changeAspectMode(newMode: Int) {
         if (aspectMode == newMode) return
         aspectMode = newMode
-        val params = cameraContainer.layoutParams as ConstraintLayout.LayoutParams
-        params.dimensionRatio = when (aspectMode) {
-            0 -> "1:1"
-            1 -> "3:4"
-            else -> "9:16"
-        }
-        cameraContainer.layoutParams = params
+        prefs.edit().putInt("aspect_mode", aspectMode).apply()
+        applyAspectRatioToContainer()
         updateRatioButtonsUI()
         startCamera(virtualZoom)
     }
 
     private fun updateRatioButtonsUI() {
+        val land = isLandscape()
+        btnRatio11.text = "1:1"
+        btnRatio34.text = if (land) "4:3" else "3:4"
+        btnRatio916.text = if (land) "16:9" else "9:16"
+
         val buttons = listOf(btnRatio11, btnRatio34, btnRatio916)
         buttons.forEachIndexed { idx, btn ->
             val color = if (idx == aspectMode) "#1565C0" else "#2C2C2C"
@@ -347,7 +381,6 @@ class MainActivity : AppCompatActivity() {
         if (options.none { abs(it.targetZoom - 10.0f) < 1.5f }) {
             options.add(ZoomOption("10x", 10.0f))
         }
-        // 최대 20X 지원 버튼 추가
         if (options.none { it.targetZoom >= 19.0f }) {
             options.add(ZoomOption("20x", 20.0f))
         }
@@ -366,11 +399,11 @@ class MainActivity : AppCompatActivity() {
                 setPadding(0, 0, 0, 0)
                 backgroundTintList = ColorStateList.valueOf(Color.parseColor("#2C2C2C"))
                 layoutParams = LinearLayout.LayoutParams(
-                    (48 * density).toInt(),
-                    (32 * density).toInt()
+                    (46 * density).toInt(),
+                    (30 * density).toInt()
                 ).apply {
-                    marginStart = (3 * density).toInt()
-                    marginEnd = (3 * density).toInt()
+                    marginStart = (2 * density).toInt()
+                    marginEnd = (2 * density).toInt()
                 }
                 setOnClickListener { onZoomOptionClicked(option) }
             }
@@ -399,6 +432,7 @@ class MainActivity : AppCompatActivity() {
         val maxAllowed = maxOf(20.0f, hwMax)
         val clamped = targetZoom.coerceIn(minZ, maxAllowed)
         virtualZoom = clamped
+        prefs.edit().putFloat("virtual_zoom", virtualZoom).apply()
 
         if (clamped <= hwMax) {
             camera?.cameraControl?.setZoomRatio(clamped)
@@ -505,17 +539,24 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    // --- 용역, 별도 파일명, 넘버링 관리 ---
-    private fun loadProjects() {
+    // --- 상태, 용역, 별도 파일명, 넘버링 관리 ---
+    private fun loadState() {
         val json = prefs.getString("projects_json", null)
         projectList.clear()
         if (json != null) {
             val arr = JSONArray(json)
             for (i in 0 until arr.length()) projectList.add(arr.getString(i))
         }
-        if (projectList.isEmpty()) projectList.add("기본현장")
+        if (projectList.isEmpty()) projectList.add("0000정밀안전진단")
         currentProject = prefs.getString("current_project", projectList[0]) ?: projectList[0]
         if (!projectList.contains(currentProject)) currentProject = projectList[0]
+
+        locationText = prefs.getString("board_location", "STA. 0+0.0m") ?: "STA. 0+0.0m"
+        damageName = prefs.getString("board_damage", "균열 Cw 0.3㎜이상") ?: "균열 Cw 0.3㎜이상"
+        aspectMode = prefs.getInt("aspect_mode", 1)
+        resolutionMode = prefs.getInt("resolution_mode", 0)
+        flashMode = prefs.getInt("flash_mode", ImageCapture.FLASH_MODE_OFF)
+        virtualZoom = prefs.getFloat("virtual_zoom", 1.0f)
     }
 
     private fun saveProjects() {
@@ -551,13 +592,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun updateUI() {
-        // 시간 없이 날짜까지만 표기
         val today = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
         btnProject.text = "용역: $currentProject ▼"
-        tvSiteName.text = "용역: $currentProject"
-        tvWorkType.text = "공종: $workType"
-        tvLocation.text = "위치: $location"
-        tvDate.text = "일시: $today"
+        tvSiteName.text = currentProject
+        tvLocation.text = locationText
+        tvDamageName.text = damageName
+        tvDate.text = today
 
         val prefix = sanitizeName(getFilePrefix(currentProject))
         val seqStr = String.format(Locale.getDefault(), "%03d", getNextSeq(currentProject))
@@ -586,7 +626,7 @@ class MainActivity : AppCompatActivity() {
             orientation = LinearLayout.VERTICAL
             setPadding(50, 30, 50, 10)
         }
-        val etProj = EditText(this).apply { hint = "용역명 (예: A빌딩 안전진단)" }
+        val etProj = EditText(this).apply { hint = "용역명 (예: 0000정밀안전진단)" }
         val etPrefix = EditText(this).apply { hint = "저장 파일명 (비워두면 용역명과 동일)" }
         layout.addView(etProj)
         layout.addView(etPrefix)
@@ -655,17 +695,26 @@ class MainActivity : AppCompatActivity() {
             orientation = LinearLayout.VERTICAL
             setPadding(50, 30, 50, 10)
         }
-        val etWork = EditText(this).apply { hint = "공종"; setText(workType) }
-        val etLoc = EditText(this).apply { hint = "위치"; setText(location) }
-        layout.addView(etWork)
+        val tvLocLabel = TextView(this).apply { text = "위치"; textSize = 12f }
+        val etLoc = EditText(this).apply { hint = "예: STA. 0+0.0m"; setText(locationText) }
+        val tvDmgLabel = TextView(this).apply { text = "손상명"; textSize = 12f; setPadding(0, 16, 0, 0) }
+        val etDmg = EditText(this).apply { hint = "예: 균열 Cw 0.3㎜이상"; setText(damageName) }
+
+        layout.addView(tvLocLabel)
         layout.addView(etLoc)
+        layout.addView(tvDmgLabel)
+        layout.addView(etDmg)
 
         AlertDialog.Builder(this)
             .setTitle("보드판 내용 수정 ($currentProject)")
             .setView(layout)
             .setPositiveButton("적용") { _, _ ->
-                workType = etWork.text.toString()
-                location = etLoc.text.toString()
+                locationText = etLoc.text.toString()
+                damageName = etDmg.text.toString()
+                prefs.edit()
+                    .putString("board_location", locationText)
+                    .putString("board_damage", damageName)
+                    .apply()
                 updateUI()
             }
             .setNegativeButton("취소", null)
@@ -697,6 +746,7 @@ class MainActivity : AppCompatActivity() {
                         .setTitle("화질 설정")
                         .setSingleChoiceItems(resLabels, resolutionMode) { d, idx ->
                             resolutionMode = idx
+                            prefs.edit().putInt("resolution_mode", resolutionMode).apply()
                             startCamera(virtualZoom)
                             d.dismiss()
                         }.show()
@@ -708,6 +758,7 @@ class MainActivity : AppCompatActivity() {
                                 2 -> ImageCapture.FLASH_MODE_ON
                                 else -> ImageCapture.FLASH_MODE_OFF
                             }
+                            prefs.edit().putInt("flash_mode", flashMode).apply()
                             imageCapture?.flashMode = flashMode
                             d.dismiss()
                         }.show()
@@ -772,7 +823,6 @@ class MainActivity : AppCompatActivity() {
                         Bitmap.createBitmap(rawBitmap, 0, 0, rawBitmap.width, rawBitmap.height, matrix, true)
                     } else rawBitmap
 
-                    // 선택한 화면 비율(1:1, 3:4, 9:16)과 디지털 20X 줌 비율에 맞춰 중앙 크롭
                     val targetRatio = containerW.toFloat() / containerH.toFloat()
                     val imgRatio = rotated.width.toFloat() / rotated.height.toFloat()
                     var baseW = rotated.width
@@ -851,8 +901,9 @@ class MainActivity : AppCompatActivity() {
                 savedUri = Uri.fromFile(outFile)
             }
 
-            // 우측 하단 직전 사진 썸네일 및 파일명 갱신
-            val previewThumb = Bitmap.createScaledBitmap(bitmap, 160, (160f * bitmap.height / bitmap.width).toInt().coerceAtLeast(1), true)
+            val previewThumb = Bitmap.createScaledBitmap(
+                bitmap, 240, (240f * bitmap.height / bitmap.width).toInt().coerceAtLeast(1), true
+            )
             runOnUiThread {
                 lastPhotoUri = savedUri
                 ivLastPhoto.setImageBitmap(previewThumb)
@@ -932,37 +983,90 @@ class MainActivity : AppCompatActivity() {
         }.getOrNull()
     }
 
-    // 용역별 앨범 보기 (용역 폴더 선택 + 3열 썸네일 그리드)
+    // --- 용역별 사진 앨범: 보기, 일괄 선택, 내보내기(공유/ZIP), 삭제 ---
     private fun showProjectAlbumDialog() {
         val density = resources.displayMetrics.density
+        var selectedProject = currentProject
+        var currentPhotos = listOf<PhotoItem>()
+        var isSelectMode = false
+        val selectedUris = linkedSetOf<Uri>()
+
         val container = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding((14 * density).toInt(), (10 * density).toInt(), (14 * density).toInt(), (10 * density).toInt())
+            setPadding((12 * density).toInt(), (8 * density).toInt(), (12 * density).toInt(), (8 * density).toInt())
         }
 
+        // 상단: 용역 선택 + 선택모드 / 전체선택
+        val topRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
         val spinner = Spinner(this).apply {
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, projectList)
             setSelection(projectList.indexOf(currentProject).coerceAtLeast(0))
         }
+        val btnSelectMode = Button(this).apply {
+            text = "선택 정리"
+            textSize = 11f
+        }
+        val btnSelectAll = Button(this).apply {
+            text = "전체선택"
+            textSize = 11f
+            visibility = View.GONE
+        }
+        topRow.addView(spinner)
+        topRow.addView(btnSelectMode)
+        topRow.addView(btnSelectAll)
+
         val tvEmpty = TextView(this).apply {
             text = "저장된 사진이 없습니다."
             gravity = Gravity.CENTER
             setPadding(0, (40 * density).toInt(), 0, (40 * density).toInt())
             visibility = View.GONE
         }
+
         val gridView = GridView(this).apply {
             numColumns = 3
             horizontalSpacing = (6 * density).toInt()
             verticalSpacing = (8 * density).toInt()
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                (380 * density).toInt()
+                (300 * density).toInt()
             )
         }
 
-        container.addView(spinner)
+        // 선택 모드 하단 액션 바 (내보내기 / ZIP / 삭제)
+        val actionBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            visibility = View.GONE
+            setPadding(0, (6 * density).toInt(), 0, 0)
+        }
+        val btnShareSelected = Button(this).apply {
+            text = "공유"
+            textSize = 11f
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val btnZipSelected = Button(this).apply {
+            text = "ZIP 내보내기"
+            textSize = 11f
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.2f)
+        }
+        val btnDeleteSelected = Button(this).apply {
+            text = "삭제"
+            textSize = 11f
+            setTextColor(Color.RED)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        actionBar.addView(btnShareSelected)
+        actionBar.addView(btnZipSelected)
+        actionBar.addView(btnDeleteSelected)
+
+        container.addView(topRow)
         container.addView(tvEmpty)
         container.addView(gridView)
+        container.addView(actionBar)
 
         val dialog = AlertDialog.Builder(this)
             .setTitle("용역별 사진 앨범")
@@ -970,36 +1074,55 @@ class MainActivity : AppCompatActivity() {
             .setPositiveButton("닫기", null)
             .create()
 
+        var adapterRef: BaseAdapter? = null
+
+        fun updateActionButtons() {
+            val count = selectedUris.size
+            btnShareSelected.text = "공유($count)"
+            btnZipSelected.text = "ZIP($count)"
+            btnDeleteSelected.text = "삭제($count)"
+        }
+
         fun refreshGrid(projectName: String) {
+            selectedProject = projectName
+            selectedUris.clear()
+            updateActionButtons()
+
             ioExecutor.execute {
                 val photos = queryPhotosForProject(projectName)
+                currentPhotos = photos
                 runOnUiThread {
+                    dialog.setTitle("$projectName (${photos.size}장)")
                     if (photos.isEmpty()) {
                         gridView.visibility = View.GONE
                         tvEmpty.visibility = View.VISIBLE
                     } else {
                         tvEmpty.visibility = View.GONE
                         gridView.visibility = View.VISIBLE
-                        gridView.adapter = object : BaseAdapter() {
-                            override fun getCount() = photos.size
-                            override fun getItem(position: Int) = photos[position]
+                        adapterRef = object : BaseAdapter() {
+                            override fun getCount() = currentPhotos.size
+                            override fun getItem(position: Int) = currentPhotos[position]
                             override fun getItemId(position: Int) = position.toLong()
                             override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
-                                val item = photos[position]
+                                val item = currentPhotos[position]
+                                val isChecked = selectedUris.contains(item.uri)
+
                                 val cell = LinearLayout(this@MainActivity).apply {
                                     orientation = LinearLayout.VERTICAL
                                     gravity = Gravity.CENTER
+                                    setPadding((3 * density).toInt(), (3 * density).toInt(), (3 * density).toInt(), (3 * density).toInt())
+                                    setBackgroundColor(if (isChecked) Color.parseColor("#4CAF50") else Color.TRANSPARENT)
                                 }
                                 val img = ImageView(this@MainActivity).apply {
                                     layoutParams = LinearLayout.LayoutParams(
                                         ViewGroup.LayoutParams.MATCH_PARENT,
-                                        (96 * density).toInt()
+                                        (90 * density).toInt()
                                     )
                                     scaleType = ImageView.ScaleType.CENTER_CROP
                                     setBackgroundColor(Color.parseColor("#DDDDDD"))
                                 }
                                 val label = TextView(this@MainActivity).apply {
-                                    text = item.name
+                                    text = (if (isChecked) "✓ " else "") + item.name
                                     textSize = 10f
                                     maxLines = 1
                                     gravity = Gravity.CENTER
@@ -1014,12 +1137,86 @@ class MainActivity : AppCompatActivity() {
                                 return cell
                             }
                         }
+                        gridView.adapter = adapterRef
                         gridView.setOnItemClickListener { _, _, pos, _ ->
-                            showFullPhotoDialog(photos[pos].uri, photos[pos].name)
+                            val item = currentPhotos[pos]
+                            if (isSelectMode) {
+                                if (selectedUris.contains(item.uri)) selectedUris.remove(item.uri)
+                                else selectedUris.add(item.uri)
+                                updateActionButtons()
+                                adapterRef?.notifyDataSetChanged()
+                            } else {
+                                showFullPhotoDialog(item.uri, item.name) {
+                                    refreshGrid(selectedProject)
+                                    loadLatestPhotoForCurrentProject()
+                                }
+                            }
                         }
                     }
                 }
             }
+        }
+
+        btnSelectMode.setOnClickListener {
+            isSelectMode = !isSelectMode
+            btnSelectMode.text = if (isSelectMode) "완료" else "선택 정리"
+            btnSelectAll.visibility = if (isSelectMode) View.VISIBLE else View.GONE
+            actionBar.visibility = if (isSelectMode) View.VISIBLE else View.GONE
+            if (!isSelectMode) selectedUris.clear()
+            updateActionButtons()
+            adapterRef?.notifyDataSetChanged()
+        }
+
+        btnSelectAll.setOnClickListener {
+            if (selectedUris.size == currentPhotos.size) {
+                selectedUris.clear()
+                btnSelectAll.text = "전체선택"
+            } else {
+                selectedUris.clear()
+                currentPhotos.forEach { selectedUris.add(it.uri) }
+                btnSelectAll.text = "전체해제"
+            }
+            updateActionButtons()
+            adapterRef?.notifyDataSetChanged()
+        }
+
+        btnShareSelected.setOnClickListener {
+            if (selectedUris.isEmpty()) {
+                Toast.makeText(this, "내보낼 사진을 선택하세요.", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            shareMultiplePhotos(ArrayList(selectedUris))
+        }
+
+        btnZipSelected.setOnClickListener {
+            if (selectedUris.isEmpty()) {
+                Toast.makeText(this, "ZIP으로 묶을 사진을 선택하세요.", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            val selectedItems = currentPhotos.filter { selectedUris.contains(it.uri) }
+            exportPhotosAsZip(selectedProject, selectedItems)
+        }
+
+        btnDeleteSelected.setOnClickListener {
+            if (selectedUris.isEmpty()) {
+                Toast.makeText(this, "삭제할 사진을 선택하세요.", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            val targets = selectedUris.toList()
+            AlertDialog.Builder(this)
+                .setTitle("선택 사진 삭제")
+                .setMessage("선택한 ${targets.size}장의 사진을 기기에서 완전히 삭제할까요?")
+                .setPositiveButton("삭제") { _, _ ->
+                    ioExecutor.execute {
+                        deletePhotos(targets) {
+                            Toast.makeText(this, "삭제 완료", Toast.LENGTH_SHORT).show()
+                            refreshGrid(selectedProject)
+                            loadLatestPhotoForCurrentProject()
+                        }
+                    }
+                }
+                .setNegativeButton("취소", null)
+                .show()
         }
 
         spinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
@@ -1032,7 +1229,114 @@ class MainActivity : AppCompatActivity() {
         dialog.show()
     }
 
-    private fun showFullPhotoDialog(uri: Uri, fileName: String) {
+    private fun shareMultiplePhotos(uris: ArrayList<Uri>) {
+        val intent = if (uris.size == 1) {
+            Intent(Intent.ACTION_SEND).apply {
+                type = "image/jpeg"
+                putExtra(Intent.EXTRA_STREAM, uris[0])
+            }
+        } else {
+            Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+                type = "image/jpeg"
+                putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+            }
+        }
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        startActivity(Intent.createChooser(intent, "사진 내보내기 (${uris.size}장)"))
+    }
+
+    private fun exportPhotosAsZip(projectName: String, items: List<PhotoItem>) {
+        Toast.makeText(this, "ZIP 파일 생성 중...", Toast.LENGTH_SHORT).show()
+        ioExecutor.execute {
+            val safeProj = sanitizeName(projectName)
+            val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date())
+            val zipName = "${safeProj}_${stamp}.zip"
+            var zipUri: Uri? = null
+
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    val values = ContentValues().apply {
+                        put(MediaStore.Downloads.DISPLAY_NAME, zipName)
+                        put(MediaStore.Downloads.MIME_TYPE, "application/zip")
+                    }
+                    zipUri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                    zipUri?.let { uri ->
+                        contentResolver.openOutputStream(uri)?.use { os ->
+                            ZipOutputStream(BufferedOutputStream(os)).use { zos ->
+                                items.forEach { item ->
+                                    contentResolver.openInputStream(item.uri)?.use { input ->
+                                        zos.putNextEntry(ZipEntry(item.name))
+                                        input.copyTo(zos)
+                                        zos.closeEntry()
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    val dlDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+                    if (!dlDir.exists()) dlDir.mkdirs()
+                    val zipFile = File(dlDir, zipName)
+                    ZipOutputStream(BufferedOutputStream(FileOutputStream(zipFile))).use { zos ->
+                        items.forEach { item ->
+                            contentResolver.openInputStream(item.uri)?.use { input ->
+                                zos.putNextEntry(ZipEntry(item.name))
+                                input.copyTo(zos)
+                                zos.closeEntry()
+                            }
+                        }
+                    }
+                    zipUri = Uri.fromFile(zipFile)
+                }
+
+                runOnUiThread {
+                    Toast.makeText(this, "다운로드 폴더에 저장됨: $zipName", Toast.LENGTH_LONG).show()
+                    zipUri?.let {
+                        val share = Intent(Intent.ACTION_SEND).apply {
+                            type = "application/zip"
+                            putExtra(Intent.EXTRA_STREAM, it)
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        startActivity(Intent.createChooser(share, "ZIP 파일 내보내기"))
+                    }
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    Toast.makeText(this, "ZIP 생성 실패: ${e.message}", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
+    private fun deletePhotos(uris: List<Uri>, onDone: () -> Unit) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val remaining = mutableListOf<Uri>()
+            uris.forEach { uri ->
+                try {
+                    val deleted = contentResolver.delete(uri, null, null)
+                    if (deleted == 0) remaining.add(uri)
+                } catch (_: SecurityException) {
+                    remaining.add(uri)
+                }
+            }
+            if (remaining.isEmpty()) {
+                runOnUiThread { onDone() }
+            } else {
+                pendingDeleteCallback = onDone
+                val pi = MediaStore.createDeleteRequest(contentResolver, remaining)
+                runOnUiThread {
+                    deleteLauncher.launch(IntentSenderRequest.Builder(pi.intentSender).build())
+                }
+            }
+        } else {
+            uris.forEach { uri ->
+                runCatching { contentResolver.delete(uri, null, null) }
+            }
+            runOnUiThread { onDone() }
+        }
+    }
+
+    private fun showFullPhotoDialog(uri: Uri, fileName: String, onDeleted: () -> Unit) {
         val iv = ImageView(this).apply {
             adjustViewBounds = true
             setPadding(16, 16, 16, 16)
@@ -1041,13 +1345,23 @@ class MainActivity : AppCompatActivity() {
         AlertDialog.Builder(this)
             .setTitle(fileName)
             .setView(iv)
-            .setNeutralButton("공유") { _, _ ->
-                val share = Intent(Intent.ACTION_SEND).apply {
-                    type = "image/jpeg"
-                    putExtra(Intent.EXTRA_STREAM, uri)
-                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                }
-                startActivity(Intent.createChooser(share, "사진 공유"))
+            .setNeutralButton("내보내기") { _, _ ->
+                shareMultiplePhotos(arrayListOf(uri))
+            }
+            .setNegativeButton("삭제") { _, _ ->
+                AlertDialog.Builder(this)
+                    .setTitle("사진 삭제")
+                    .setMessage("'$fileName'을(를) 삭제할까요?")
+                    .setPositiveButton("삭제") { _, _ ->
+                        ioExecutor.execute {
+                            deletePhotos(listOf(uri)) {
+                                Toast.makeText(this, "삭제되었습니다.", Toast.LENGTH_SHORT).show()
+                                onDeleted()
+                            }
+                        }
+                    }
+                    .setNegativeButton("취소", null)
+                    .show()
             }
             .setPositiveButton("닫기", null)
             .show()
