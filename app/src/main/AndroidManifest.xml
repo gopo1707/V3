@@ -9,7 +9,9 @@
 
     <application
         android:allowBackup="true"
-        android:label="현장보드카메라"
+        android:icon="@drawable/dasol_logo"
+        android:roundIcon="@drawable/dasol_logo"
+        android:label="DASOL"
         android:supportsRtl="true"
         android:theme="@style/Theme.AppCompat.DayNight.NoActionBar">
 
