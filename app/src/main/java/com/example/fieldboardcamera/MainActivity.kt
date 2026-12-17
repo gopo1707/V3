@@ -380,7 +380,7 @@ class MainActivity : AppCompatActivity() {
         }, ContextCompat.getMainExecutor(this))
     }
 
-    private fun buildDynamicZoomButtons(
+ private fun buildDynamicZoomButtons(
         cameraProvider: ProcessCameraProvider,
         mainInfo: CameraInfo,
         state: ZoomState
@@ -410,7 +410,7 @@ class MainActivity : AppCompatActivity() {
                     (runCatching { info.intrinsicZoomRatio }.getOrNull() ?: 1f) < 0.92f
             }
             if (separateWide != null) {
-                val r = runCatching { separateWide.intrinsicZoomRatio }.getOrDefault(0.6f)
+                val r = runCatching { separateWide.intrinsicZoomRatio }.getOrDefault(0.5f)
                 options.add(ZoomOption(formatZoomLabel(r), 1.0f, separateWide.cameraSelector))
             }
         }
@@ -431,14 +431,17 @@ class MainActivity : AppCompatActivity() {
                 }
             }
 
-        if (options.none { abs(it.targetZoom - 5.0f) < 0.8f }) {
-            options.add(ZoomOption("5x", 5.0f))
-        }
-        if (options.none { abs(it.targetZoom - 10.0f) < 1.5f }) {
-            options.add(ZoomOption("10x", 10.0f))
-        }
-        if (options.none { it.targetZoom >= 19.0f }) {
-            options.add(ZoomOption("20x", 20.0f))
+        val fixedHighZooms = listOf(
+            "10x" to 10.0f,
+            "20x" to 20.0f,
+            "30x" to 30.0f,
+            "50x" to 50.0f,
+            "100x" to 100.0f
+        )
+        fixedHighZooms.forEach { (label, zoomVal) ->
+            if (options.none { abs(it.targetZoom - zoomVal) < 0.1f }) {
+                options.add(ZoomOption(label, zoomVal))
+            }
         }
 
         zoomOptions = options.sortedBy { if (it.customSelector != null) 0.5f else it.targetZoom }
@@ -481,11 +484,24 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun onZoomOptionClicked(option: ZoomOption) {
+        val desiredSelector = option.customSelector ?: CameraSelector.DEFAULT_BACK_CAMERA
+        if (desiredSelector != activeSelector) {
+            activeSelector = desiredSelector
+            previewView.scaleX = 1.0f
+            previewView.scaleY = 1.0f
+            virtualZoom = option.targetZoom
+            startCamera(option.targetZoom)
+        } else {
+            applyZoom(option.targetZoom)
+        }
+    }
+
     private fun applyZoom(targetZoom: Float) {
         val state = camera?.cameraInfo?.zoomState?.value ?: return
         val minZ = state.minZoomRatio
         val hwMax = state.maxZoomRatio
-        val maxAllowed = maxOf(20.0f, hwMax)
+        val maxAllowed = maxOf(100.0f, hwMax)
         val clamped = targetZoom.coerceIn(minZ, maxAllowed)
         virtualZoom = clamped
         prefs.edit().putFloat("virtual_zoom", virtualZoom).apply()
@@ -505,7 +521,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun updateZoomIndicator(state: ZoomState) {
         val hwMax = state.maxZoomRatio
-        val displayMax = maxOf(20.0f, hwMax)
+        val displayMax = maxOf(100.0f, hwMax)
         val currentText = if (activeSelector != CameraSelector.DEFAULT_BACK_CAMERA) {
             val customLabel = zoomOptions.firstOrNull { it.customSelector == activeSelector }?.label ?: "광각"
             "배율: $customLabel"
