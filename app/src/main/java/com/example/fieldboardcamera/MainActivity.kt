@@ -674,7 +674,7 @@ private fun buildDynamicZoomButtons(
         boardLayout.post { clampBoardPosition() }
     }
 
-    private fun showProjectDialog() {
+private fun showProjectDialog() {
         val items = projectList.toTypedArray() + arrayOf("+ 새 용역 추가")
         AlertDialog.Builder(this)
             .setTitle("용역 선택 (용역별 폴더 분리)")
@@ -682,12 +682,102 @@ private fun buildDynamicZoomButtons(
                 if (which == projectList.size) {
                     showAddProjectDialog()
                 } else {
-                    currentProject = projectList[which]
-                    saveProjects()
-                    updateUI()
-                    loadLatestPhotoForCurrentProject()
+                    showProjectActionDialog(projectList[which], which)
                 }
             }
+            .show()
+    }
+
+    private fun showProjectActionDialog(projectName: String, index: Int) {
+        val actions = arrayOf("이 용역 선택", "용역 이름 수정", "용역 삭제")
+        AlertDialog.Builder(this)
+            .setTitle(projectName)
+            .setItems(actions) { _, which ->
+                when (which) {
+                    0 -> {
+                        currentProject = projectName
+                        saveProjects()
+                        updateUI()
+                        loadLatestPhotoForCurrentProject()
+                    }
+                    1 -> showEditProjectDialog(projectName, index)
+                    2 -> showDeleteProjectConfirmDialog(projectName, index)
+                }
+            }
+            .setNegativeButton("뒤로") { _, _ ->
+                showProjectDialog()
+            }
+            .show()
+    }
+
+    private fun showEditProjectDialog(oldName: String, index: Int) {
+        val etNewName = EditText(this).apply {
+            setText(oldName)
+            setSelection(text.length)
+            hint = "새 용역명 입력"
+        }
+
+        AlertDialog.Builder(this)
+            .setTitle("용역 이름 수정")
+            .setView(etNewName)
+            .setPositiveButton("저장") { _, _ ->
+                val newName = etNewName.text.toString().trim()
+                if (newName.isEmpty()) {
+                    Toast.makeText(this, "용역명을 입력해 주세요.", Toast.LENGTH_SHORT).show()
+                    return@setPositiveButton
+                }
+                if (newName == oldName) return@setPositiveButton
+
+                if (projectList.contains(newName)) {
+                    Toast.makeText(this, "이미 존재하는 용역명입니다.", Toast.LENGTH_SHORT).show()
+                    return@setPositiveButton
+                }
+
+                // 기존 prefix / seq 설정 이관
+                val oldPrefix = prefs.getString("prefix_$oldName", null)
+                val oldSeq = prefs.getInt("seq_$oldName", 1)
+                val editor = prefs.edit()
+                if (oldPrefix != null) {
+                    editor.putString("prefix_$newName", oldPrefix)
+                    editor.remove("prefix_$oldName")
+                }
+                if (prefs.contains("seq_$oldName")) {
+                    editor.putInt("seq_$newName", oldSeq)
+                    editor.remove("seq_$oldName")
+                }
+                editor.apply()
+
+                projectList[index] = newName
+                if (currentProject == oldName) {
+                    currentProject = newName
+                }
+                saveProjects()
+                updateUI()
+                loadLatestPhotoForCurrentProject()
+                Toast.makeText(this, "용역명이 수정되었습니다.", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("취소", null)
+            .show()
+    }
+
+    private fun showDeleteProjectConfirmDialog(targetName: String, index: Int) {
+        AlertDialog.Builder(this)
+            .setTitle("용역 삭제")
+            .setMessage("'$targetName' 용역을 목록에서 삭제하시겠습니까?\n(갤러리에 저장된 사진 파일은 유지됩니다.)")
+            .setPositiveButton("삭제") { _, _ ->
+                projectList.removeAt(index)
+                if (projectList.isEmpty()) {
+                    projectList.add("0000정밀안전진단")
+                }
+                if (currentProject == targetName || !projectList.contains(currentProject)) {
+                    currentProject = projectList[0]
+                }
+                saveProjects()
+                updateUI()
+                loadLatestPhotoForCurrentProject()
+                Toast.makeText(this, "'$targetName' 용역이 삭제되었습니다.", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("취소", null)
             .show()
     }
 
