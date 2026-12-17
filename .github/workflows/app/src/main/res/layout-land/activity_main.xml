@@ -68,7 +68,7 @@
             android:layout_height="match_parent"
             app:implementationMode="compatible" />
 
-<!-- 좌측 하단 보드판 -->
+        <!-- 좌측 하단 보드판 -->
         <LinearLayout
             android:id="@+id/boardLayout"
             android:layout_width="215dp"
@@ -85,8 +85,9 @@
                 android:gravity="center_vertical"
                 android:orientation="horizontal">
                 <TextView
-                    android:layout_width="30dp"
+                    android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
+                    android:letterSpacing="0.45"
                     android:text="용역"
                     android:textColor="#FFFFFF"
                     android:textSize="11sp"
@@ -94,6 +95,7 @@
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
+                    android:layout_marginStart="2dp"
                     android:layout_marginEnd="3dp"
                     android:text=":"
                     android:textColor="#FFFFFF"
@@ -122,14 +124,16 @@
                 android:gravity="center_vertical"
                 android:orientation="horizontal">
                 <TextView
-                    android:layout_width="30dp"
+                    android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
+                    android:letterSpacing="0.45"
                     android:text="위치"
                     android:textColor="#FFFFFF"
                     android:textSize="11sp" />
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
+                    android:layout_marginStart="2dp"
                     android:layout_marginEnd="3dp"
                     android:text=":"
                     android:textColor="#FFFFFF"
@@ -151,14 +155,16 @@
                 android:gravity="center_vertical"
                 android:orientation="horizontal">
                 <TextView
-                    android:layout_width="30dp"
+                    android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
+                    android:letterSpacing="0"
                     android:text="손상명"
                     android:textColor="#FFFFFF"
                     android:textSize="11sp" />
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
+                    android:layout_marginStart="2dp"
                     android:layout_marginEnd="3dp"
                     android:text=":"
                     android:textColor="#FFFFFF"
@@ -180,14 +186,16 @@
                 android:gravity="center_vertical"
                 android:orientation="horizontal">
                 <TextView
-                    android:layout_width="30dp"
+                    android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
+                    android:letterSpacing="0.45"
                     android:text="일시"
                     android:textColor="#FFFFFF"
                     android:textSize="11sp" />
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
+                    android:layout_marginStart="2dp"
                     android:layout_marginEnd="3dp"
                     android:text=":"
                     android:textColor="#FFFFFF"
