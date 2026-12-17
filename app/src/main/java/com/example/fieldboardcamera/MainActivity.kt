@@ -484,32 +484,6 @@ private fun buildDynamicZoomButtons(
         }
     }
 
-    private fun onZoomOptionClicked(option: ZoomOption) {
-        val desiredSelector = option.customSelector ?: CameraSelector.DEFAULT_BACK_CAMERA
-        if (desiredSelector != activeSelector) {
-            activeSelector = desiredSelector
-            previewView.scaleX = 1.0f
-            previewView.scaleY = 1.0f
-            virtualZoom = option.targetZoom
-            startCamera(option.targetZoom)
-        } else {
-            applyZoom(option.targetZoom)
-        }
-    }
-
-    private fun onZoomOptionClicked(option: ZoomOption) {
-        val desiredSelector = option.customSelector ?: CameraSelector.DEFAULT_BACK_CAMERA
-        if (desiredSelector != activeSelector) {
-            activeSelector = desiredSelector
-            previewView.scaleX = 1.0f
-            previewView.scaleY = 1.0f
-            virtualZoom = option.targetZoom
-            startCamera(option.targetZoom)
-        } else {
-            applyZoom(option.targetZoom)
-        }
-    }
-
     private fun applyZoom(targetZoom: Float) {
         val state = camera?.cameraInfo?.zoomState?.value ?: return
         val minZ = state.minZoomRatio
