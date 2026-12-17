@@ -380,7 +380,7 @@ class MainActivity : AppCompatActivity() {
         }, ContextCompat.getMainExecutor(this))
     }
 
-    private fun buildDynamicZoomButtons(
+private fun buildDynamicZoomButtons(
         cameraProvider: ProcessCameraProvider,
         mainInfo: CameraInfo,
         state: ZoomState
@@ -468,6 +468,19 @@ class MainActivity : AppCompatActivity() {
             }
             zoomButtonsContainer.addView(btn)
             zoomButtonViews.add(btn)
+        }
+    }
+
+    private fun onZoomOptionClicked(option: ZoomOption) {
+        val desiredSelector = option.customSelector ?: CameraSelector.DEFAULT_BACK_CAMERA
+        if (desiredSelector != activeSelector) {
+            activeSelector = desiredSelector
+            previewView.scaleX = 1.0f
+            previewView.scaleY = 1.0f
+            virtualZoom = option.targetZoom
+            startCamera(option.targetZoom)
+        } else {
+            applyZoom(option.targetZoom)
         }
     }
 
