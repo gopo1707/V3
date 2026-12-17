@@ -380,7 +380,7 @@ class MainActivity : AppCompatActivity() {
         }, ContextCompat.getMainExecutor(this))
     }
 
- private fun buildDynamicZoomButtons(
+    private fun buildDynamicZoomButtons(
         cameraProvider: ProcessCameraProvider,
         mainInfo: CameraInfo,
         state: ZoomState
